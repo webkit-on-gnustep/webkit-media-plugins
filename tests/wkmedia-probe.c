@@ -8,9 +8,13 @@
  *
  *   wkmedia-probe obj/wsdisplay.so [...]
  *   wkmedia-probe --capture screen 2 obj/wsdisplay.so
+ *   wkmedia-probe --load-only obj/plugins/wsdisplay.so [...]
  *
  * Only screens and windows can be captured here: cameras, microphones and
- * speakers are listed, never opened.
+ * speakers are listed, never opened. --load-only stops after loading each
+ * plugin and checking its interface version, as WebKit does, without
+ * starting it: nothing talks to a service or a device (gmake check).
+ * It exits 1 if a plugin can't be loaded or is for another major version.
  */
 
 #include <dlfcn.h>
@@ -97,16 +101,20 @@ int
 main(int argc, char **argv)
 {
 	const char *capture_kind = NULL;
-	int capture_seconds = 0, i;
+	int capture_seconds = 0, load_only = 0, status = 0, i;
 
-	if (argc > 3 && strcmp(argv[1], "--capture") == 0) {
+	if (argc > 1 && strcmp(argv[1], "--load-only") == 0) {
+		load_only = 1;
+		argv++;
+		argc--;
+	} else if (argc > 3 && strcmp(argv[1], "--capture") == 0) {
 		capture_kind = argv[2];
 		capture_seconds = atoi(argv[3]);
 		argv += 3;
 		argc -= 3;
 	}
 	if (argc < 2) {
-		fprintf(stderr, "usage: wkmedia-probe [--capture screen|window seconds] plugin.so...\n");
+		fprintf(stderr, "usage: wkmedia-probe [--load-only | --capture screen|window seconds] plugin.so...\n");
 		return 2;
 	}
 	for (i = 1; i < argc; i++) {
@@ -121,16 +129,26 @@ main(int argc, char **argv)
 		printf("%s\n", argv[i]);
 		if (handle == NULL) {
 			printf("  can't load: %s\n", dlerror());
+			status = 1;
 			continue;
 		}
 		entry = (wkmedia_plugin_entry_func)dlsym(handle, WKMEDIA_PLUGIN_ENTRY_NAME);
 		table = entry ? entry(WKMEDIA_ABI_VERSION) : NULL;
 		if (table == NULL) {
 			printf("  no usable %s\n", WKMEDIA_PLUGIN_ENTRY_NAME);
+			status = 1;
 			continue;
 		}
 		printf("  plugin %s (ABI %u.%u): %s\n", table->name, WKMEDIA_ABI_MAJOR_OF(table->abi_version),
 		    WKMEDIA_ABI_MINOR_OF(table->abi_version), table->description);
+		if (WKMEDIA_ABI_MAJOR_OF(table->abi_version) != WKMEDIA_ABI_MAJOR) {
+			printf("  for another major version of the interface (this probe has %u.%u)\n",
+			    WKMEDIA_ABI_MAJOR, WKMEDIA_ABI_MINOR);
+			status = 1;
+			continue;
+		}
+		if (load_only)
+			continue;
 		memset(&host, 0, sizeof(host));
 		host.struct_size = sizeof(host);
 		host.abi_version = WKMEDIA_ABI_VERSION;
@@ -170,5 +188,5 @@ main(int argc, char **argv)
 		}
 		table->destroy(instance);
 	}
-	return 0;
+	return status;
 }

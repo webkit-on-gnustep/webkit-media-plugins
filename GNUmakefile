@@ -1,104 +1,72 @@
 # Copyright (C) 2026 Joseph Maloney
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Build this system's media plugins for WebKit and install them into a
-# GNUstep domain's Library/WebKit/Plugins, where WebKit.framework looks.
+# Install this system's media plugins for WebKit into a GNUstep domain,
+# like any GNUstep package: they go in Library/WebKit/Plugins, where
+# WebKit.framework looks. CI builds them (scripts/build.sh); this installs a
+# published build, or one built here from source. See README.md.
 #
-#   gmake                 build every plugin whose service is here, in obj/
-#   gmake install         install them (into the domain GNUstep.sh selects:
-#                         LOCAL unless GNUSTEP_INSTALLATION_DOMAIN says)
+#   . GNUstep.sh          (where your layout puts it)
+#   gmake                 find this system's target, download its plugins,
+#                         verify them and stage them in obj/
+#   gmake build           build them from source here instead, and stage
+#                         those (plugins.make; BUILD_PLUGINS="a b" picks)
+#   gmake install         install the staged plugins into the domain
+#                         GNUstep.sh selects (LOCAL unless
+#                         GNUSTEP_INSTALLATION_DOMAIN says)
 #   gmake uninstall       remove what install put there
-#   gmake check           list the built plugins' devices (tests/wkmedia-probe)
+#   gmake check           load the staged plugins as WebKit does and print
+#                         their names and interface versions (opens no
+#                         device)
+#
+# On a system with no plugins of its own (stock FreeBSD, Linux), gmake and
+# gmake install say so and do nothing: WebKit works without them. There,
+# gmake build still builds whatever it finds a service for (x11display with
+# Xlib).
 #
 # Variables:
-#   PLUGINS="wsdisplay audiod"  build these instead of the ones found
-#   PLUGINS_DIR=dir             install here instead of the domain's
-#                               Library/WebKit/Plugins
-#   PLUGINS_ARCH_DIR=dir        install into Library/WebKit/Plugins/<dir>
-#                               (e.g. x86_64-freebsd), for domains holding
-#                               plugins for each architecture
-#   SYSROOT=dir                 look for services' headers under dir
-#   CC, CFLAGS, LDFLAGS, DESTDIR as usual
-#
-# The plugins need only include/wkmedia/wkmedia-plugin.h (a copy of the one
-# the WebKit engine SDK installs), the C library and their own service.
+#   PLUGINS=path.tar.zst  use this build instead of downloading one
+#   PLUGINS_RELEASE=name  the release to download from (default: continuous)
+#   PLUGINS_TARGET=t      stage target t's plugins (nextbsd-amd64...) instead
+#                         of this system's
+#   PLUGINS_ARCH_DIR=dir  install into Library/WebKit/Plugins/<dir> (e.g.
+#                         x86_64-freebsd), so a domain can hold plugins for
+#                         each architecture; WebKit.framework then uses this
+#                         computer's. Unset (the default): Plugins itself.
+#                         NextBSD's Software.app sets both for its universal
+#                         installs; nothing else needs them.
 
-CC ?= cc
-CFLAGS ?= -O2 -g
-SYSROOT ?=
-PKG_CONFIG ?= pkg-config
-
-PLUGIN_CFLAGS = -fPIC -fvisibility=hidden -Wall -Wextra -Iinclude -pthread
-PLUGIN_LDFLAGS = -shared -pthread
-
-OBJ = obj
-
-# Which plugins this system can have.
-have = $(wildcard $(SYSROOT)$(1))
-nextbsd := $(call have,/usr/include/WindowServer/WSClient.h)
-ifeq ($(origin PLUGINS),undefined)
-  PLUGINS :=
-  ifneq ($(nextbsd),)
-    PLUGINS += wsdisplay
-    ifneq ($(call have,/usr/include/sys/soundcard.h),)
-      PLUGINS += audiod
-    endif
-  endif
-  ifneq ($(call have,/usr/include/CameraClient/CameraClient.h),)
-    PLUGINS += camerad
-  endif
-  ifneq ($(shell $(PKG_CONFIG) --exists x11 2>/dev/null && echo yes),)
-    PLUGINS += x11display
-  endif
+ifeq ($(GNUSTEP_MAKEFILES),)
+  GNUSTEP_MAKEFILES := $(shell gnustep-config --variable=GNUSTEP_MAKEFILES 2>/dev/null)
+endif
+ifeq ($(GNUSTEP_MAKEFILES),)
+  $(error GNUstep isn't set up in this shell: source GNUstep.sh first, for example ". /System/Library/Makefiles/GNUstep.sh")
 endif
 
-wsdisplay_LIBS = -lWindowServerClient
-camerad_LIBS = -L$(SYSROOT)/usr/lib/system -lCameraClient
-audiod_LIBS =
-x11display_CFLAGS = $(shell $(PKG_CONFIG) --cflags x11 2>/dev/null) \
-	$(if $(shell $(PKG_CONFIG) --exists xext 2>/dev/null && echo yes),-DHAVE_XSHM $(shell $(PKG_CONFIG) --cflags xext))
-x11display_LIBS = $(shell $(PKG_CONFIG) --libs x11 2>/dev/null) \
-	$(if $(shell $(PKG_CONFIG) --exists xext 2>/dev/null && echo yes),$(shell $(PKG_CONFIG) --libs xext))
+PACKAGE_NAME = webkit-media-plugins
+PLUGINS_RELEASE ?= continuous
 
-BUILT = $(PLUGINS:%=$(OBJ)/%.so)
+include $(GNUSTEP_MAKEFILES)/empty.make
 
-all: $(BUILT) $(OBJ)/wkmedia-probe
-	@echo "built: $(if $(PLUGINS),$(PLUGINS),nothing (no service of a plugin here))"
+PLUGINS_STAGE = $(CURDIR)/obj/plugins
+PLUGINS_DEST = $(MAYBE_DESTDIR)$(GNUSTEP_$(GNUSTEP_INSTALLATION_DOMAIN)_LIBRARY)/WebKit/Plugins$(if $(PLUGINS_ARCH_DIR),/$(PLUGINS_ARCH_DIR))
 
+after-all::
+	@PLUGINS="$(PLUGINS)" PLUGINS_RELEASE="$(PLUGINS_RELEASE)" PLUGINS_TARGET="$(PLUGINS_TARGET)" \
+	  STAGE="$(PLUGINS_STAGE)" ./scripts/stage.sh
 
-.SECONDEXPANSION:
-$(OBJ)/%.so: plugins/$$*/$$*.c plugins/common.h include/wkmedia/wkmedia-plugin.h | $(OBJ)
-	$(CC) $(CFLAGS) $(PLUGIN_CFLAGS) $($*_CFLAGS) $(PLUGIN_LDFLAGS) $(LDFLAGS) -o $@ $< $($*_LIBS)
+after-install::
+	@STAGE="$(PLUGINS_STAGE)" ./scripts/install.sh "$(PLUGINS_DEST)"
 
-$(OBJ)/wkmedia-probe: tests/wkmedia-probe.c include/wkmedia/wkmedia-plugin.h | $(OBJ)
-	$(CC) $(CFLAGS) -Wall -Wextra -Iinclude -pthread $(LDFLAGS) -o $@ $< $(if $(filter Linux,$(shell uname -s)),-ldl)
+after-uninstall::
+	@./scripts/uninstall.sh "$(PLUGINS_DEST)"
 
-$(OBJ):
-	mkdir -p $(OBJ)
+after-check::
+	@$(MAKE) -s -f plugins.make OBJ=obj/build probe
+	@set -- "$(PLUGINS_STAGE)"/*.so; if [ -f "$$1" ]; then obj/build/wkmedia-probe --load-only "$$@"; \
+	  else echo "webkit-media-plugins: nothing staged; run gmake (or gmake build) first"; fi
 
-check: all
-	$(OBJ)/wkmedia-probe $(BUILT)
+build:
+	@MAKE="$(MAKE)" BUILD_PLUGINS="$(BUILD_PLUGINS)" ./scripts/build.sh --here "$(PLUGINS_STAGE)"
 
-# Where to install: PLUGINS_DIR, or the GNUstep domain's Library.
-ifeq ($(PLUGINS_DIR),)
-  GNUSTEP_INSTALLATION_DOMAIN ?= LOCAL
-  domain_library := $(shell gnustep-config --variable=GNUSTEP_$(GNUSTEP_INSTALLATION_DOMAIN)_LIBRARY 2>/dev/null)
-  ifneq ($(domain_library),)
-    PLUGINS_DIR = $(domain_library)/WebKit/Plugins$(if $(PLUGINS_ARCH_DIR),/$(PLUGINS_ARCH_DIR))
-  endif
-endif
-
-install: all
-	@test -n "$(PLUGINS_DIR)" || { echo "GNUstep isn't set up in this shell: source GNUstep.sh, or give PLUGINS_DIR"; exit 1; }
-	mkdir -p "$(DESTDIR)$(PLUGINS_DIR)"
-	for p in $(PLUGINS); do cp "$(OBJ)/$$p.so" "$(DESTDIR)$(PLUGINS_DIR)/$$p.so.new" && \
-	  mv "$(DESTDIR)$(PLUGINS_DIR)/$$p.so.new" "$(DESTDIR)$(PLUGINS_DIR)/$$p.so"; done
-
-uninstall:
-	@test -n "$(PLUGINS_DIR)" || { echo "GNUstep isn't set up in this shell: source GNUstep.sh, or give PLUGINS_DIR"; exit 1; }
-	for p in wsdisplay camerad audiod x11display; do rm -f "$(DESTDIR)$(PLUGINS_DIR)/$$p.so"; done
-
-clean:
-	rm -f $(OBJ)/*.so $(OBJ)/wkmedia-probe
-
-.PHONY: all check install uninstall clean
+.PHONY: build

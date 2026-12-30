@@ -1,0 +1,5 @@
+# The plugins this target builds; CI fails if any is missing.
+# (x11display isn't one: NextBSD shares the screen through WindowServer.)
+wsdisplay
+camerad
+audiod
