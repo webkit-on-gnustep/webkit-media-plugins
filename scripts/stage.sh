@@ -37,7 +37,7 @@ if [ -n "${PLUGINS:-}" ]; then
 	archive=$PLUGINS
 	[ -f "$archive" ] || die "no $archive"
 else
-	base=https://github.com/${PLUGINS_REPO:-pkgdemon/webkit-media-plugins}/releases/download/${PLUGINS_RELEASE:-continuous}
+	base=https://github.com/${PLUGINS_REPO:-webkit-on-gnustep/webkit-media-plugins}/releases/download/${PLUGINS_RELEASE:-continuous}
 	download() {
 		if command -v fetch >/dev/null 2>&1; then fetch -q -o "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
 	}
