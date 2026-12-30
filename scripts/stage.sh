@@ -48,13 +48,17 @@ else
 	[ "$want" = "$have" ] || die "$name doesn't match its .sha256"
 	archive=$dl/$name
 fi
-[ ! -e "$STAGE" ] || mv "$STAGE" "$STAGE.old.$$"
-mkdir -p "$STAGE"
-zstd -dc <"$archive" | tar -C "$STAGE" -xf -
-[ -f "$STAGE/PLUGINS-INFO" ] || die "$archive has no PLUGINS-INFO: not a webkit-media-plugins build"
-got=$(sed -n 's/^TARGET=//p' "$STAGE/PLUGINS-INFO")
+# Unpacked beside the stage and checked there first, so a wrong archive
+# leaves what was staged alone.
+new=$STAGE.new.$$
+mkdir -p "$new"
+zstd -dc <"$archive" | tar -C "$new" -xf -
+[ -f "$new/PLUGINS-INFO" ] || die "$archive has no PLUGINS-INFO: not a webkit-media-plugins build"
+got=$(sed -n 's/^TARGET=//p' "$new/PLUGINS-INFO")
 [ "$got" = "$target" ] || die "$archive is for $got, not $target"
-for p in $(sed -n 's/^PLUGINS=//p' "$STAGE/PLUGINS-INFO"); do
-	[ -f "$STAGE/$p.so" ] || die "$archive lacks $p.so"
+for p in $(sed -n 's/^PLUGINS=//p' "$new/PLUGINS-INFO"); do
+	[ -f "$new/$p.so" ] || die "$archive lacks $p.so"
 done
+[ ! -e "$STAGE" ] || mv "$STAGE" "$STAGE.old.$$"
+mv "$new" "$STAGE"
 say "staged for $target: $(sed -n 's/^PLUGINS=//p' "$STAGE/PLUGINS-INFO")"
